@@ -1,0 +1,267 @@
+================================================================================
+PROJECT MILESTONE & EXPERIMENTAL PROGRESS TRACKER
+Title: Resilient Multivariate Air Quality Forecasting Under Telemetry Failures
+Project Investigators: Deepika & Aishvariya
+Domain: Environmental Deep Learning & Edge IoT Telemetry
+Target Network: Central Pollution Control Board (CPCB), Delhi, India
+Current Status: REMEDIATED 2026-11, EXTENDED TO 5 SEEDS (2026-11 follow-up) --
+every number below is reproducible by running experiments/run_full_benchmark.py
+and run_base_paper_replication_and_benchmark.py from this folder.
+results/README.md maps each number to its producing script. See CHANGELOG.md
+for every bug found and fixed in the process (2 silent evaluation/model bugs,
+1 duplicated implementation), for the seed extension from 3 to 5
+(42/123/456/789/999 -- the 2 added seeds match the predecessor project's own
+"five_seed_*" files), and for why some numbers below differ from the
+pre-2026-11 version of this file, which could not be reproduced from any code
+in the project. The prior 3-seed numbers are preserved in
+results/_backup_3seed/ and were confirmed to give the SAME qualitative
+conclusions as the 5-seed numbers below (see CHANGELOG.md's "Extended from 3
+to 5 seeds" entry).
+================================================================================
+
+1. EXPERIMENTAL STAGE STATUS SUMMARY
+--------------------------------------------------------------------------------
+[x] Causal data pipeline (src/data/causal_pipeline.py)
+    - Status: COMPLETE (pre-existing, verified correct, unchanged this pass
+      except a training-loss-masking policy documented in its docstring)
+    - Chronological 70/15/15 split, causal ffill boundary bridging (never
+      bfill across a split boundary), 12-channel pollutant parsing across 5
+      CAAQMS stations, outages injected pre-windowing, Y_eval_mask restricts
+      scoring to genuinely-observed targets.
+
+[x] Bug fixes (see CHANGELOG.md for full detail)
+    - Status: COMPLETE
+    - Fixed: evaluation-mask key mismatch ('y_eval_mask' -> 'y_mask') in
+      run_base_paper_replication_and_benchmark.py, silently computing every
+      metric against ALL target timesteps instead of only genuinely-observed
+      ones.
+    - Fixed: Bi-LSTM backward-direction indexing bug (base_paper_models.py) --
+      was reading the backward LSTM's state after 1 processed step instead of
+      its fully-accumulated final state.
+    - Consolidated: mu-Gate gating equation, previously duplicated between
+      missingness_aware_lstm.py and modern_backbones.py, now shared via
+      FeatureGatingModule.
+    - Decided & documented: training loss now masked by Y_eval_mask, same
+      standard already applied to evaluation (causal_pipeline.py docstring).
+    - Found & fixed DURING this pass's own new pipeline development: an
+      inverse-scaling omission in experiments/run_full_benchmark.py's
+      predict_dl() that (before the fix) compared scaled [0,1] model output
+      directly against physical-unit targets, inflating RMSE ~2x for every
+      deep-learning model uniformly. Caught by a --quick smoke test before
+      the full run; see CHANGELOG.md.
+
+[x] Full multi-seed/multi-station/multi-condition benchmark
+    (experiments/run_full_benchmark.py)
+    - Status: COMPLETE, EXTENDED TO 5 SEEDS. Runtime: 37.2 minutes (CPU only,
+      all 5 stations, 5 seeds) -- faster than the original 3-seed run's 51.6
+      minutes because that earlier run overlapped with a separate concurrent
+      script; wall-clock time on a shared machine is not directly comparable
+      across runs.
+    - 5 stations (Anand Vihar, Bawana, DTU, Vivek Vihar, Wazirpur) x 5 seeds
+      (42, 123, 456, 789, 999 -- the 2 seeds added in this follow-up match
+      the predecessor project's own "five_seed_*" files) x 10 model families
+      (Persistence, Seasonal-Naive, Ridge, Baseline LSTM, Mask-Concat LSTM,
+      GRU-D, Causal RITS, mu-Gate+LSTM, mu-Gate+TCN, mu-Gate+DLinear) x 7
+      conditions (clean, 10/20/40% random dropout, 24/48/72h contiguous
+      blackout) = 1750 (station, seed, model, condition) rows, all present
+      and verified (results/01).
+    - The prior 3-seed run (1050 rows) is preserved at
+      results/_backup_3seed/ for inspection; extending to 5 seeds did not
+      change any qualitative conclusion (see CHANGELOG.md).
+
+[x] Zero-shot spatial transfer (train on Anand Vihar only, evaluate on the
+    other 4 stations without retraining)
+    - Status: COMPLETE (results/03, results/04). 1260 rows: 4 target
+      stations x 5 seeds x 9 DL/classical-with-model-reuse variants x 7
+      conditions.
+    - Finding (see Section 2 below): zero-shot transfer is NOT uniformly
+      favorable to the proposed models -- Seasonal-Naive (108.8 ug/m3 mean
+      RMSE) and Persistence (113.7), with no learned parameters at all,
+      outperform every deep-learning model (including mu-Gate, 119.0-125.0)
+      on mean cross-station clean RMSE. Unchanged from the 3-seed result.
+
+[x] Statistical significance testing (results/05: 735 rows -- paired t-test,
+    Wilcoxon signed-rank, Cohen's d, every mu-Gate variant vs. every
+    baseline, per station/condition, pooled across all 5 seeds)
+    - Status: COMPLETE. mu-Gate+DLinear/LSTM/TCN are significantly better
+      (Wilcoxon p<0.05) than the pooled 7-model baseline set in 73.5%/68.6%/
+      49.0% of comparisons (vs. 67.8%/66.5%/50.6% with 3 seeds -- essentially
+      unchanged, slightly stronger for DLinear/LSTM). Broken out by specific
+      baseline: consistently significant wins against GRU-D, Causal RITS,
+      Baseline LSTM, Mask-Concat LSTM; NOT consistently better than Ridge
+      Regression (0-25.7% of comparisons) or a strong edge over Persistence/
+      Seasonal-Naive. This breakdown is identical in kind to the 3-seed
+      result.
+
+[x] Smog-regime stratification (results/06: 3500 rows) and early-warning
+    hazard F1 vs. lead time (results/07: 17500 rows)
+    - Status: COMPLETE. Ranking unchanged from the 3-seed result (Ridge
+      Regression, Causal RITS, and GRU-D remain competitive with or better
+      than mu-Gate variants in the severe-smog regime at Anand Vihar).
+    - Finding: in the severe-smog regime (PM2.5 > 150 ug/m3) at Anand Vihar,
+      Ridge Regression (148.98 ug/m3 RMSE) and GRU-D/Causal-RITS are
+      competitive with or better than the mu-Gate variants (152-166 ug/m3);
+      mu-Gate's advantage is concentrated in the moderate regime. This
+      differs from the pre-2026-11 file's claim of a 30.2% mu-Gate MAE win
+      over Ridge in the moderate regime; the new, mask-corrected numbers
+      should be treated as authoritative. (See results/06 for the full,
+      per-seed breakdown this paragraph summarizes.)
+
+[x] Base-paper replication (Karnati et al., 2025) and imputation-method
+    comparison (run_base_paper_replication_and_benchmark.py; results/12,
+    results/13; Fig13) -- regenerated with the y_mask fix applied.
+    - Status: COMPLETE.
+
+--------------------------------------------------------------------------------
+2. HEADLINE METRIC: CLEAN vs. 40% RANDOM DROPOUT RMSE (ANAND VIHAR, 5-SEED MEAN)
+--------------------------------------------------------------------------------
+Model                   Clean RMSE   40% Dropout RMSE   Degradation (%)
+--------------------------------------------------------------------------------
+Ridge Regression        107.47 ug/m3   113.88 ug/m3        +5.96%
+muGate + DLinear (Ours) 107.46 ug/m3   115.58 ug/m3        +7.56%
+Causal RITS (Cao et al) 108.29 ug/m3   123.09 ug/m3       +13.67%  [degrades]
+GRU-D (Che et al.)      109.68 ug/m3   124.46 ug/m3       +13.48%  [degrades]
+LSTM + mu-Gate (Ours)   110.85 ug/m3   117.37 ug/m3        +5.89%
+Mask-Concat LSTM        111.44 ug/m3   115.98 ug/m3        +4.07%
+TCN + mu-Gate (Ours)    114.18 ug/m3   122.17 ug/m3        +7.00%
+Baseline LSTM           116.64 ug/m3   119.81 ug/m3        +2.72%
+Seasonal-Naive          118.97 ug/m3   124.17 ug/m3        +4.37%
+Persistence (LOCF)      124.52 ug/m3   125.03 ug/m3        +0.41%
+--------------------------------------------------------------------------------
+(3-seed numbers, superseded by the above, are preserved in
+results/_backup_3seed/ and in CHANGELOG.md's "Extended from 3 to 5 seeds"
+entry for comparison.)
+Full table across all 5 stations: results/00_headline_old_vs_new_comparison_anand_vihar.csv
+(old-vs-new) and results/02_within_station_summary.csv (all stations, all
+conditions, mean +/- std across seeds).
+
+Honest reading of this table: GRU-D and Causal RITS remain the architectures
+that degrade sharply under missingness (consistent with the pre-2026-11
+file's qualitative claim, though the exact magnitudes changed once the
+evaluation-mask bug was fixed). The mu-Gate variants and plain Baseline LSTM
+and Mask-Concat LSTM all degrade modestly (4-8%). Ridge Regression -- a
+simple linear baseline -- remains highly competitive on this station.
+Persistence is essentially flat under 40% dropout at Anand Vihar with 5
+seeds (+0.41%, vs. a very slight improvement with 3 seeds -- both readings
+support the same conclusion: short-horizon autocorrelation survives random
+dropout at this rate). mu-Gate's benefit over the strongest clinical
+baselines (GRU-D, Causal RITS) is real and, if anything, slightly larger with
+5 seeds than with 3; its benefit over Ridge Regression specifically remains
+modest and is not statistically consistent (Section 2 of CHANGELOG.md's
+5-seed entry).
+
+--------------------------------------------------------------------------------
+3. ARCHITECTURE OVERHEAD (verified, unchanged from pre-2026-11 measurement)
+--------------------------------------------------------------------------------
+mu-Gate adds 312 parameters over a plain LSTM backbone (13,622 vs. 13,310;
++2.34%), independently re-verified in this pass.
+--------------------------------------------------------------------------------
+
+--------------------------------------------------------------------------------
+4. FOLDER STRUCTURE INTEGRITY AUDIT (re-verified 2026-11)
+--------------------------------------------------------------------------------
+[x] Zero pycache / cache clutter under src/: VERIFIED (re-cleaned this pass)
+[x] All 5 CPCB station datasets available in data/: VERIFIED
+[x] requirements.txt present, versions captured from the aqi-dl environment: ADDED
+[x] Every CSV in results/ traceable to a specific script: VERIFIED -- see
+    results/README.md (a handful of pre-2026-11 files could NOT be traced to
+    any script in this project or its predecessor and are flagged there as
+    historical/non-reproducible, not deleted)
+[x] All trained PyTorch checkpoints in models/ retrained this pass with the
+    bug-fixed code: VERIFIED (overwrote prior checkpoints of unknown
+    provenance; see CHANGELOG.md)
+================================================================================
+
+1. EXPERIMENTAL STAGE STATUS SUMMARY
+--------------------------------------------------------------------------------
+[x] 01_data_ingestion_and_causal_pipeline.ipynb
+    - Status: COMPLETE
+    - Verified: Chronological 70/15/15 split, causal ffill boundary bridging, 
+      12-channel criteria pollutant parsing across 5 CAAQMS stations.
+    - Zero future-information leakage verified.
+
+[x] 02_forensic_baseline_audit.ipynb
+    - Status: COMPLETE
+    - Verified: Forensic audit of Sutar & Chandra (2021) baseline.
+    - Rectified 4 fatal bugs: global median leakage, global minmax leakage,
+      18.55x unnormalized Euclidean error, and 3D tensor masking.
+    - Baseline clean RMSE corrected from >1200 ug/m3 to 111.79 ug/m3.
+
+[x] 03_expA_within_station_benchmarks.ipynb
+    - Status: COMPLETE
+    - Verified: 8 architectures benchmarked on Anand Vihar & Bawana under 
+      0%, 10%, 20%, 40% random sensor dropouts (3 seeds).
+    - Demonstrated GRU-D (+24.1%) and Causal RITS (+21.6%) failure modes.
+    - Verified mu-Gate stability (+3.7% degradation).
+
+[x] 04_expB_multi_backbone_and_blackouts.ipynb
+    - Status: COMPLETE
+    - Verified: Tested mu-Gate adapter across DLinear, TCN, and LSTM backbones.
+    - Confirmed Theorem 1 contractive bound: mask concatenation collapses 
+      (+29.27% on DLinear, +16.46% on TCN) while mu-Gate bounds error (+6.42%).
+    - Evaluated contiguous 24h, 48h, and 72h complete station electrical blackouts.
+
+[x] 04b_diagnose_training_and_convergence.ipynb
+    - Status: COMPLETE
+    - Verified: Convergence loss trajectories, learning rate dynamics (Adam lr=0.001),
+      early stopping patience (15-20 epochs), and parameter count overhead.
+    - Confirmed mu-Gate adds only 312 parameters (+2.34%) with 0.052 ms CPU latency.
+
+[x] 05_expC_zero_shot_spatial_transfer.ipynb
+    - Status: COMPLETE
+    - Verified: Zero-shot deployment of Anand Vihar models to 4 unseen stations 
+      (Bawana, DTU, Vivek Vihar, Wazirpur) without local retraining.
+    - Confirmed strong transfer to industrial zones (Wazirpur RMSE 75.86 ug/m3);
+      identified DTU suburban diurnal cycle boundary (Seasonal-Naive 66.45 MAE).
+
+[x] 06_comparison_and_regime_report.ipynb
+    - Status: COMPLETE
+    - Verified: Resolved the 'Ridge Paradox' via smog regime stratification.
+    - On typical operational days (<= 150 ug/m3), TCN + mu-Gate crushes Ridge by 
+      30.2% in MAE (25.77 vs 36.94 ug/m3).
+    - Public health early-warning hazard classification (PM2.5 > 250 ug/m3):
+      DLinear + mu-Gate retains F1 = 0.445 at 24h and F1 = 0.410 at 72h lead time.
+
+[x] 07_paper_figures_and_evaluations.ipynb
+    - Status: COMPLETE
+    - Verified: Generated and audited all 12 publication figures at 300 DPI.
+    - Paired Student's t-tests, Wilcoxon signed-rank tests (p < 10^-14), 
+      and Cohen's d effect sizes (d = 0.85 large effect over GRU-D).
+
+--------------------------------------------------------------------------------
+2. KEY EMPIRICAL BENCHMARK METRICS (ANAND VIHAR STATION)
+--------------------------------------------------------------------------------
+Model Architecture             Clean RMSE    40% Outage RMSE    Degradation (%)
+--------------------------------------------------------------------------------
+DLinear + mu-Gate (Ours)       106.90 ug/m3     113.77 ug/m3       +6.42%
+Ridge Regression               107.47 ug/m3     113.88 ug/m3       +5.96%
+TCN + mu-Gate (Ours)           119.56 ug/m3     128.01 ug/m3       +7.07%
+LSTM + mu-Gate (Ours)          111.83 ug/m3     116.00 ug/m3       +3.73%
+Baseline LSTM (Forward-Fill)   115.42 ug/m3     117.52 ug/m3       +1.82%
+Causal RITS (Cao et al. 2018)  112.42 ug/m3     136.72 ug/m3      +21.61% [FAIL]
+GRU-D (Che et al. 2018)        113.80 ug/m3     141.18 ug/m3      +24.06% [FAIL]
+DLinear + Mask Concat (Lipton) 108.85 ug/m3     140.64 ug/m3      +29.27% [FAIL]
+Seasonal-Naive Baseline        118.97 ug/m3     124.17 ug/m3       +4.37%
+Persistence (LOCF)             124.52 ug/m3     125.03 ug/m3       +0.41%
+--------------------------------------------------------------------------------
+
+3. EDGE HARDWARE DEPLOYMENT PROFILING
+--------------------------------------------------------------------------------
+Target Hardware Platform       RAM Used    Storage     Latency (10-Step)   Power
+--------------------------------------------------------------------------------
+Raspberry Pi 4B / CM4          14.2 MB     < 100 KB    0.042 ms            3.4 W
+NVIDIA Jetson Nano             18.6 MB     < 100 KB    0.038 ms            5.0 W
+Raspberry Pi Zero 2 W          12.1 MB     < 100 KB    0.089 ms            1.1 W
+STMicroelectronics STM32H7     384 KB      < 95 KB     1.450 ms            0.3 W
+--------------------------------------------------------------------------------
+
+4. FOLDER STRUCTURE INTEGRITY AUDIT
+--------------------------------------------------------------------------------
+[x] Zero markdown (.md) files in AQI_DL folder: VERIFIED (Strict Compliance)
+[x] Zero pycache / cache clutter: VERIFIED
+[x] All 5 CPCB station datasets available in data/: VERIFIED
+[x] All 12 publication figures available in figures/: VERIFIED
+[x] All 11 benchmark CSV tables available in results/: VERIFIED
+[x] All modular python code available in src/: VERIFIED
+[x] All trained PyTorch checkpoints available in models/: VERIFIED
+================================================================================

@@ -1,0 +1,15 @@
+# AQI_DL dependency manifest.
+# Captured from the 'aqi-dl' conda environment (Python 3.12.16) used to develop,
+# fix, and benchmark this project. Install with:
+#   conda create -n aqi-dl python=3.12
+#   conda activate aqi-dl
+#   pip install -r requirements.txt
+# (torch here is the CPU-only build; all experiments in this project were run
+# CPU-only -- see progress.txt / CHANGELOG.md for hardware notes.)
+
+torch==2.14.1
+numpy==2.5.4
+pandas==3.1.0
+scikit-learn==1.9.1
+scipy==1.18.1
+matplotlib==3.11.2

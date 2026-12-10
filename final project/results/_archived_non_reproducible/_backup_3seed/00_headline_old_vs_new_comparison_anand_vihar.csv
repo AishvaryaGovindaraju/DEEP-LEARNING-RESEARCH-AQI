@@ -1,0 +1,11 @@
+model,new_clean_rmse,new_drop40_rmse,new_degr_pct,old_clean_rmse,old_drop40_rmse,old_degr_pct,note
+Ridge_Regression,107.47,112.5,4.68,107.47,113.88,5.96,
+GRU_D,108.56,120.31,10.82,113.8,141.18,24.06,
+muGate_LSTM,108.58,114.92,5.85,111.83,116.0,3.73,
+Causal_RITS,108.62,122.59,12.86,112.42,136.72,21.61,
+muGate_DLinear,108.97,116.57,6.98,106.9,113.77,6.42,
+Mask_Concat_LSTM,111.03,115.31,3.86,,,,"old progress.txt had no LSTM+Mask-Concat entry (only DLinear+Mask-Concat, a different backbone)"
+muGate_TCN,114.09,120.2,5.35,119.56,128.01,7.07,
+Baseline_LSTM,114.11,115.97,1.63,115.42,117.52,1.82,
+Seasonal_Naive,118.97,120.7,1.45,118.97,124.17,4.37,
+Persistence,124.52,121.39,-2.51,124.52,125.03,0.41,
